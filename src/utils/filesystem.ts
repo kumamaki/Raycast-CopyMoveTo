@@ -12,94 +12,59 @@ export async function checkDirExists(dirPath: string) {
   }
 }
 
-export async function transfer(source: string, destination: string, operation: "copy" | "move"): Promise<void> {
+type FileOperation = "copy" | "move";
+
+async function transfer(source: string, directory: string, operation: FileOperation): Promise<void> {
+  const target = path.join(directory, path.basename(source));
+  await assertSafeTarget(source, target);
   try {
-    const srcStat = await fs.lstat(source);
-
-    if (srcStat.isDirectory()) {
-      let destDir = destination;
-      try {
-        const destStat = await fs.stat(destination);
-        if (destStat.isDirectory()) {
-          destDir = path.join(destination, path.basename(source));
-        }
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-          throw error;
-        }
-      }
-      await fs.mkdir(destDir, { recursive: true });
-
-      const entries = await fs.readdir(source);
-      for (const entry of entries) {
-        const srcPath = path.join(source, entry);
-        const destPath = path.join(destDir, entry);
-        await transfer(srcPath, destPath, operation);
-      }
-
-      if (operation === "move") {
-        await fs.rmdir(source);
-      }
-    } else if (srcStat.isFile()) {
-      let destPath = destination;
-      try {
-        const destStat = await fs.stat(destination);
-        if (destStat.isDirectory()) {
-          destPath = path.join(destination, path.basename(source));
-        }
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-          throw error;
-        }
-      }
-
-      if (operation === "copy") {
-        await fs.copyFile(source, destPath);
-      } else {
-        await fs.rename(source, destPath);
-      }
-    } else if (srcStat.isSymbolicLink()) {
-      let destPath = destination;
-      try {
-        const destStat = await fs.stat(destination);
-        if (destStat.isDirectory()) {
-          destPath = path.join(destination, path.basename(source));
-        }
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-          throw error;
-        }
-      }
-      if (operation === "copy") {
-        const linkTarget = await fs.readlink(source);
-        await fs.symlink(linkTarget, destPath);
-      } else {
-        await fs.rename(source, destPath);
-      }
-    } else {
-      throw new Error(`Source is neither a file, directory, nor a symbolic link: ${source}`);
-    }
+    await transferToPath(source, target, operation);
   } catch (error) {
     throw new Error(
-      `Failed to ${operation} ${source} to ${destination}: ${error instanceof Error ? error.message : "Unknown error"}`,
+      `Failed to ${operation} ${source} to ${target}: ${error instanceof Error ? error.message : "Unknown error"}`,
+      { cause: error },
     );
   }
 }
 
+async function transferToPath(source: string, target: string, operation: FileOperation): Promise<void> {
+  const sourceInfo = await fs.lstat(source);
+  const targetInfo = await lstatIfExists(target);
+  if (targetInfo && (sourceInfo.mode & constants.S_IFMT) !== (targetInfo.mode & constants.S_IFMT)) {
+    throw new Error(`Source and destination types differ at "${target}".`);
+  }
+
+  if (sourceInfo.isDirectory()) {
+    if (!targetInfo) await fs.mkdir(target);
+    for (const name of await fs.readdir(source)) {
+      await transferToPath(path.join(source, name), path.join(target, name), operation);
+    }
+    if (operation === "move") await fs.rmdir(source);
+  } else if (sourceInfo.isFile() || sourceInfo.isSymbolicLink()) {
+    if (operation === "move") {
+      await fs.rename(source, target);
+    } else if (sourceInfo.isSymbolicLink()) {
+      await fs.symlink(await fs.readlink(source), target);
+    } else {
+      await fs.copyFile(source, target);
+    }
+  } else {
+    throw new Error(`Source is neither a file, directory, nor a symbolic link: ${source}`);
+  }
+}
+
 export async function copy(source: string, destination: string): Promise<void> {
-  await assertSafeTarget(source, path.join(destination, path.basename(source)));
   return transfer(source, destination, "copy");
 }
 
 export async function move(source: string, destination: string): Promise<void> {
-  await assertSafeTarget(source, path.join(destination, path.basename(source)));
   return transfer(source, destination, "move");
 }
 
 export async function transferNew(
   source: string,
   directory: string,
-  operation: "copy" | "move",
+  operation: FileOperation,
   keepBoth = false,
 ): Promise<void> {
   const desiredTarget = path.join(directory, path.basename(source));
@@ -180,25 +145,22 @@ async function assertSafeTarget(source: string, target: string) {
     throw new Error("The destination is the selected item or is inside it.");
   }
 
-  const [sourceStat, targetStat] = await Promise.all([
-    fs.lstat(sourceItem),
-    fs.stat(targetItem).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== "ENOENT") throw error;
-    }),
-  ]);
+  const [sourceStat, targetStat] = await Promise.all([fs.lstat(sourceItem), lstatIfExists(targetItem)]);
   if (sourceStat.dev === targetStat?.dev && sourceStat.ino === targetStat.ino) {
     throw new Error("The destination is the selected item.");
   }
 }
 
-async function pathExists(candidate: string): Promise<boolean> {
+async function lstatIfExists(candidate: string) {
   try {
-    await fs.lstat(candidate);
-    return true;
+    return await fs.lstat(candidate);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    return false;
   }
+}
+
+async function pathExists(candidate: string): Promise<boolean> {
+  return (await lstatIfExists(candidate)) !== undefined;
 }
 
 export async function checkExistence(sourceFilePath: string, destinationDir: string) {

@@ -143,3 +143,91 @@ test("a file conflict respects skip, cancelled prompt, and confirmed overwrite",
   assert.deepEqual(result, { files: 1, folders: 0 });
   assert.equal(await readFile(target, "utf8"), "selected");
 });
+
+for (const [operation, transfer] of [
+  ["copy", copy],
+  ["move", move],
+] as const) {
+  test(`${operation} merges an existing nested folder at its exact path`, async (context) => {
+    const root = await mkdtemp(join(tmpdir(), "copymoveto-merge-"));
+    context.after(() => rm(root, { recursive: true, force: true }));
+    const source = join(root, "Selected");
+    const destination = join(root, "Target");
+    const target = join(destination, "Selected");
+    const sourceNested = join(source, "nested");
+    const targetNested = join(target, "nested");
+    await mkdir(sourceNested, { recursive: true });
+    await mkdir(targetNested, { recursive: true });
+    await writeFile(join(sourceNested, "same.txt"), "selected");
+    await writeFile(join(targetNested, "same.txt"), "old");
+    await writeFile(join(targetNested, "target-only.txt"), "keep");
+
+    await transfer(source, destination);
+
+    assert.equal(await readFile(join(targetNested, "same.txt"), "utf8"), "selected");
+    assert.equal(await readFile(join(targetNested, "target-only.txt"), "utf8"), "keep");
+    await assert.rejects(access(join(targetNested, "nested")), { code: "ENOENT" });
+    if (operation === "copy") {
+      assert.equal(await readFile(join(sourceNested, "same.txt"), "utf8"), "selected");
+    } else {
+      await assert.rejects(access(source), { code: "ENOENT" });
+    }
+  });
+}
+
+test("overwrite refuses a symlink in place of a nested destination directory", async (context) => {
+  const root = await mkdtemp(join(tmpdir(), "copymoveto-merge-symlink-"));
+  context.after(() => rm(root, { recursive: true, force: true }));
+  const source = join(root, "Selected");
+  const destination = join(root, "Target");
+  const external = join(root, "External");
+  const link = join(destination, "Selected", "nested");
+  await mkdir(join(source, "nested"), { recursive: true });
+  await mkdir(join(destination, "Selected"), { recursive: true });
+  await mkdir(external);
+  await symlink(external, link);
+  await writeFile(join(source, "nested", "same.txt"), "selected");
+  await writeFile(join(external, "same.txt"), "external");
+
+  await assert.rejects(copy(source, destination), /types differ/);
+
+  assert.equal(await readlink(link), external);
+  assert.equal(await readFile(join(external, "same.txt"), "utf8"), "external");
+  await assert.rejects(access(join(external, "nested")), { code: "ENOENT" });
+});
+
+test("overwrite refuses to copy a file through a destination symlink", async (context) => {
+  const root = await mkdtemp(join(tmpdir(), "copymoveto-overwrite-symlink-"));
+  context.after(() => rm(root, { recursive: true, force: true }));
+  const source = join(root, "Selected.txt");
+  const destination = join(root, "Target");
+  const external = join(root, "External.txt");
+  const link = join(destination, "Selected.txt");
+  await mkdir(destination);
+  await writeFile(source, "selected");
+  await writeFile(external, "external");
+  await symlink(external, link);
+
+  await assert.rejects(copy(source, destination), /types differ/);
+
+  assert.equal(await readlink(link), external);
+  assert.equal(await readFile(external, "utf8"), "external");
+});
+
+test("overwrite refuses to move a file inside a nested directory of the same name", async (context) => {
+  const root = await mkdtemp(join(tmpdir(), "copymoveto-merge-type-"));
+  context.after(() => rm(root, { recursive: true, force: true }));
+  const source = join(root, "Selected");
+  const destination = join(root, "Target");
+  const targetNested = join(destination, "Selected", "nested");
+  await mkdir(source);
+  await mkdir(targetNested, { recursive: true });
+  await writeFile(join(source, "nested"), "selected");
+  await writeFile(join(targetNested, "target-only.txt"), "keep");
+
+  await assert.rejects(move(source, destination), /types differ/);
+
+  assert.equal(await readFile(join(source, "nested"), "utf8"), "selected");
+  assert.equal(await readFile(join(targetNested, "target-only.txt"), "utf8"), "keep");
+  await assert.rejects(access(join(targetNested, "nested")), { code: "ENOENT" });
+});
