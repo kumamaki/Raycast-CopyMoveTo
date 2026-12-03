@@ -1,87 +1,78 @@
-import { Action, ActionPanel, Form, LocalStorage, Toast, popToRoot, showToast } from "@raycast/api";
-
-import { FormValidation, useForm } from "@raycast/utils";
-import { useEffect, useState } from "react";
-import { type Destination, destinationRepo } from "./repo/destination";
+import {
+  Action,
+  ActionPanel,
+  Form,
+  Toast,
+  getPreferenceValues,
+  popToRoot,
+  showToast,
+  useNavigation,
+} from "@raycast/api";
+import { FormValidation, showFailureToast, useForm } from "@raycast/utils";
+import { randomUUID } from "node:crypto";
+import type { Destination } from "./domain/destination";
+import { destinationRepo } from "./repo/destination";
 import { checkDirExists } from "./utils/filesystem";
 
-interface EditDestinationProps {
+interface DestinationFormProps {
   destination?: Destination;
+  onSaved?: () => void | Promise<void>;
 }
 
-export type DestinationForm = Omit<Destination, "directory"> & {
+interface DestinationFormValues {
+  name: string;
   directory: string[];
-};
-export default function DestinationForm(props: EditDestinationProps) {
-  const [existingNames, setExistingNames] = useState<string[]>([]);
+  enableCopy: boolean;
+  enableMove: boolean;
+}
 
-  useEffect(() => {
-    async function fetchExistingNames() {
-      const destinations = await destinationRepo.getAll();
-      setExistingNames(Object.keys(destinations));
-    }
-    fetchExistingNames();
-  }, []);
-
-  const { handleSubmit, itemProps } = useForm<DestinationForm>({
+export default function DestinationForm({ destination, onSaved }: DestinationFormProps) {
+  const { showHiddenFolders } = getPreferenceValues<Preferences>();
+  const { pop } = useNavigation();
+  const { handleSubmit, itemProps } = useForm<DestinationFormValues>({
     async onSubmit(values) {
-      const allDestinations = await destinationRepo.getAll();
-      const newDestination = {
-        name: values.name,
-        directory: values.directory[0],
-        enableCopy: values.enableCopy,
-        enableMove: values.enableMove,
-        pinned: false,
-      };
-
-      const pathExists = await checkDirExists(newDestination.directory);
-      if (!pathExists) {
-        showToast({
-          style: Toast.Style.Failure,
-          title: "Directory does not exist",
-        });
+      const [path] = values.directory;
+      if (!(await checkDirExists(path))) {
+        await showToast({ style: Toast.Style.Failure, title: "Directory does not exist" });
         return;
       }
 
-      if (props.destination) {
-        // ? Name(key) is getting updated
-        if (!allDestinations[newDestination.name]) {
-          await LocalStorage.removeItem(props.destination.name);
-        }
+      const updated: Destination = {
+        id: destination?.id ?? randomUUID(),
+        name: values.name,
+        path,
+        keywords: destination?.keywords ?? [],
+        copy: values.enableCopy,
+        move: values.enableMove,
+        pinned: destination?.pinned ?? false,
+      };
+      try {
+        await destinationRepo.applyChanges([{ before: destination, after: updated }]);
+      } catch (error) {
+        await showFailureToast(error, { title: "Failed to save destination" });
+        return;
       }
-      await destinationRepo.saveOne(newDestination);
 
-      showToast({
+      await showToast({
         style: Toast.Style.Success,
-        title: props.destination ? "Destination updated" : "Destination added",
+        title: destination ? "Destination updated" : "Destination added",
       });
 
-      popToRoot();
+      if (onSaved) {
+        await onSaved();
+        pop();
+      } else {
+        await popToRoot();
+      }
     },
     initialValues: {
-      name: props.destination?.name,
-      directory: props.destination?.directory ? [props.destination.directory] : [],
-      enableCopy: props.destination?.enableCopy ?? true,
-      enableMove: props.destination?.enableMove ?? true,
+      name: destination?.name,
+      directory: destination ? [destination.path] : [],
+      enableCopy: destination?.copy ?? true,
+      enableMove: destination?.move ?? true,
     },
     validation: {
-      name: (value) => {
-        if (!value) {
-          return "Name is required";
-        }
-
-        // Skip validation if we're editing and the name hasn't changed
-        if (props.destination && value === props.destination.name) {
-          return;
-        }
-
-        // Check if the name already exists
-        if (existingNames.includes(value)) {
-          return "A destination with this name already exists";
-        }
-
-        return;
-      },
+      name: (value) => (value?.trim() ? undefined : "Name is required"),
       directory: FormValidation.Required,
     },
   });
@@ -100,10 +91,9 @@ export default function DestinationForm(props: EditDestinationProps) {
         allowMultipleSelection={false}
         canChooseDirectories={true}
         canChooseFiles={false}
-        storeValue={true}
+        showHiddenFiles={showHiddenFolders}
         {...itemProps.directory}
       />
-
       <Form.Checkbox label="Enable Copy" {...itemProps.enableCopy} />
       <Form.Checkbox label="Enable Move" {...itemProps.enableMove} />
     </Form>

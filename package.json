@@ -44,6 +44,18 @@
           "mode": "move"
         }
       }
+    },
+    {
+      "name": "manage-destinations",
+      "title": "Manage Destinations",
+      "description": "Add, edit, import, export, pin, and remove destinations",
+      "mode": "view"
+    },
+    {
+      "name": "add-selected-finder-folders",
+      "title": "Add Finder Folders as Destinations",
+      "description": "Add selected Finder folders as copy and move destinations",
+      "mode": "no-view"
     }
   ],
   "preferences": [
@@ -81,6 +93,15 @@
       "type": "checkbox",
       "required": false,
       "default": true
+    },
+    {
+      "name": "showHiddenFolders",
+      "label": "Show Hidden Folders",
+      "title": "Show hidden folders",
+      "description": "Show hidden folders in the destination picker",
+      "type": "checkbox",
+      "required": false,
+      "default": false
     }
   ],
   "dependencies": {
@@ -94,14 +115,24 @@
     "@types/node": "^20.8.10",
     "@types/react": "18.3.3",
     "eslint": "^8.57.0",
+    "prettier": "3.4.2",
+    "tsx": "4.20.6",
     "typescript": "^5.4.5"
   },
   "scripts": {
-    "build": "ray build",
+    "build": "ray build -e dist",
     "dev": "ray develop",
     "fix-lint": "ray lint --fix",
     "lint": "ray lint",
     "prepublishOnly": "echo \"\\n\\nIt seems like you are trying to publish the Raycast extension to npm.\\n\\nIf you did intend to publish it to npm, remove the \\`prepublishOnly\\` script and rerun \\`npm publish\\` again.\\nIf you wanted to publish it to the Raycast Store instead, use \\`npm run publish\\` instead.\\n\\n\" && exit 1",
-    "publish": "npx @raycast/api@latest publish"
-  }
+    "publish": "npx @raycast/api@latest publish",
+    "format": "prettier --write src tests package.json README.md CHANGELOG.md",
+    "test": "node --import tsx --test tests/*.test.ts"
+  },
+  "contributors": [
+    "jonathancem"
+  ],
+  "platforms": [
+    "macOS"
+  ]
 }
